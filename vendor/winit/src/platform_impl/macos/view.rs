@@ -131,6 +131,9 @@ pub struct ViewState {
     /// to the application, even during IME
     forward_key_to_app: Cell<bool>,
 
+    /// Rune: true if the text the input method last committed doesn't end in whitespace.
+    commit_open: Cell<bool>,
+
     marked_text: RefCell<Retained<NSMutableAttributedString>>,
     accepts_first_mouse: bool,
 
@@ -443,6 +446,7 @@ declare_class!(
 
             // Commit only if we have marked text.
             if unsafe { self.hasMarkedText() } && self.is_ime_enabled() && !is_control {
+                self.ivars().commit_open.set(!string.ends_with(char::is_whitespace));
                 self.queue_event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
                 self.queue_event(WindowEvent::Ime(Ime::Commit(string)));
                 self.ivars().ime_state.set(ImeState::Committed);
@@ -510,6 +514,12 @@ declare_class!(
 
             self.update_modifiers(&event, false);
 
+            // Rune: Space ends a Telex word, which the input method commits and swallows the key
+            // of, so the app gets the key after the commit (unless the commit ended in whitespace).
+            let space_after_commit = self.ivars().ime_state.get() == ImeState::Committed
+                && unsafe { event.keyCode() } == 0x31
+                && self.ivars().commit_open.get();
+
             let had_ime_input = match self.ivars().ime_state.get() {
                 ImeState::Committed => {
                     // Allow normal input after the commit.
@@ -521,7 +531,7 @@ declare_class!(
                 _ => old_ime_state != self.ivars().ime_state.get(),
             };
 
-            if !had_ime_input || self.ivars().forward_key_to_app.get() {
+            if !had_ime_input || self.ivars().forward_key_to_app.get() || space_after_commit {
                 let key_event = create_key_event(&event, true, unsafe { event.isARepeat() });
                 self.queue_event(WindowEvent::KeyboardInput {
                     device_id: DEVICE_ID,
@@ -837,6 +847,7 @@ impl WinitView {
             input_source: Default::default(),
             ime_allowed: Default::default(),
             forward_key_to_app: Default::default(),
+            commit_open: Default::default(),
             marked_text: Default::default(),
             accepts_first_mouse,
             _ns_window: WeakId::new(&window.retain()),

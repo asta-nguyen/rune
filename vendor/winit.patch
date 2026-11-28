@@ -128,9 +128,22 @@ index 1b427a8..fff68ab 100644
  mod monitor;
  mod observer;
 diff --git a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
+index c7ca5bc..85112b9 100644
 --- a/src/platform_impl/macos/view.rs
 +++ b/src/platform_impl/macos/view.rs
-@@ -264,2 +264,12 @@ declare_class!(
+@@ -131,6 +131,9 @@ pub struct ViewState {
+     /// to the application, even during IME
+     forward_key_to_app: Cell<bool>,
+ 
++    /// Rune: true if the text the input method last committed doesn't end in whitespace.
++    commit_open: Cell<bool>,
++
+     marked_text: RefCell<Retained<NSMutableAttributedString>>,
+     accepts_first_mouse: bool,
+ 
+@@ -262,6 +265,16 @@ declare_class!(
+         #[method(selectedRange)]
+         fn selected_range(&self) -> NSRange {
              trace_scope!("selectedRange");
 +            // Rune: the app's selection in the text it published, so the input method can
 +            // reconvert it.
@@ -143,7 +156,11 @@ diff --git a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +                }
 +            }
              // Documented to return `{NSNotFound, 0}` if there is no selection.
-@@ -273,7 +283,15 @@ declare_class!(
+             NSRange::new(NSNotFound as NSUInteger, 0)
+         }
+@@ -271,16 +284,27 @@ declare_class!(
+             &self,
+             string: &NSObject,
              selected_range: NSRange,
 -            _replacement_range: NSRange,
 +            replacement_range: NSRange,
@@ -161,19 +178,27 @@ diff --git a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +            }
 +
              // SAFETY: This method is guaranteed to get either a `NSString` or a `NSAttributedString`.
-@@ -283,2 +301,5 @@ declare_class!(
+             let (marked_text, string) = if string.is_kind_of::<NSAttributedString>() {
+                 let string: *const NSObject = string;
+                 let string: *const NSAttributedString = string.cast();
                  let string = unsafe { &*string };
 +                // Rune: the clauses, by the input method's clause segments and underlines.
 +                let clauses = marked_clauses(string);
 +                super::ime_text::CLAUSES.with_borrow_mut(|c| *c = Some((string.string().to_string(), clauses)));
                  (
-@@ -356,3 +377,4 @@ declare_class!(
+                     NSMutableAttributedString::from_attributed_nsstring(string),
+                     string.string(),
+@@ -354,17 +378,30 @@ declare_class!(
+         #[method_id(validAttributesForMarkedText)]
+         fn valid_attributes_for_marked_text(&self) -> Retained<NSArray<NSAttributedStringKey>> {
              trace_scope!("validAttributesForMarkedText");
 -            NSArray::new()
 +            // Rune: the underline and clause segments, which carry a composition's clauses.
 +            NSArray::from_vec(vec![NSString::from_str("NSUnderline"), NSString::from_str("NSMarkedClauseSegment")])
          }
-@@ -362,7 +384,19 @@ declare_class!(
+ 
+         #[method_id(attributedSubstringForProposedRange:actualRange:)]
+         fn attributed_substring_for_proposed_range(
              &self,
 -            _range: NSRange,
 -            _actual_range: *mut NSRange,
@@ -196,7 +221,49 @@ diff --git a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +                Some(NSAttributedString::from_nsstring(&NSString::from_str(&text[a..b])))
 +            })
          }
-@@ -823,3 +857,6 @@ impl WinitView {
+ 
+         #[method(characterIndexForPoint:)]
+@@ -409,6 +446,7 @@ declare_class!(
+ 
+             // Commit only if we have marked text.
+             if unsafe { self.hasMarkedText() } && self.is_ime_enabled() && !is_control {
++                self.ivars().commit_open.set(!string.ends_with(char::is_whitespace));
+                 self.queue_event(WindowEvent::Ime(Ime::Preedit(String::new(), None)));
+                 self.queue_event(WindowEvent::Ime(Ime::Commit(string)));
+                 self.ivars().ime_state.set(ImeState::Committed);
+@@ -476,6 +514,12 @@ declare_class!(
+ 
+             self.update_modifiers(&event, false);
+ 
++            // Rune: Space ends a Telex word, which the input method commits and swallows the key
++            // of, so the app gets the key after the commit (unless the commit ended in whitespace).
++            let space_after_commit = self.ivars().ime_state.get() == ImeState::Committed
++                && unsafe { event.keyCode() } == 0x31
++                && self.ivars().commit_open.get();
++
+             let had_ime_input = match self.ivars().ime_state.get() {
+                 ImeState::Committed => {
+                     // Allow normal input after the commit.
+@@ -487,7 +531,7 @@ declare_class!(
+                 _ => old_ime_state != self.ivars().ime_state.get(),
+             };
+ 
+-            if !had_ime_input || self.ivars().forward_key_to_app.get() {
++            if !had_ime_input || self.ivars().forward_key_to_app.get() || space_after_commit {
+                 let key_event = create_key_event(&event, true, unsafe { event.isARepeat() });
+                 self.queue_event(WindowEvent::KeyboardInput {
+                     device_id: DEVICE_ID,
+@@ -803,6 +847,7 @@ impl WinitView {
+             input_source: Default::default(),
+             ime_allowed: Default::default(),
+             forward_key_to_app: Default::default(),
++            commit_open: Default::default(),
+             marked_text: Default::default(),
+             accepts_first_mouse,
+             _ns_window: WeakId::new(&window.retain()),
+@@ -821,7 +866,10 @@ impl WinitView {
+             )
+         }
  
 -        *this.ivars().input_source.borrow_mut() = this.current_input_source();
 +        // The input source is not read here: making the view's input context and asking the
@@ -204,7 +271,11 @@ diff --git a/src/platform_impl/macos/view.rs b/src/platform_impl/macos/view.rs
 +        // compared only while the IME is enabled (`keyDown:`), and `setMarkedText:` reads it
 +        // as the IME becomes enabled.
  
-@@ -1142 +1179,30 @@ fn replace_event(event: &NSEvent, option_as_alt: OptionAsAlt) -> Retained<NSEven
+         this
+     }
+@@ -1140,3 +1188,32 @@ fn replace_event(event: &NSEvent, option_as_alt: OptionAsAlt) -> Retained<NSEven
+         event.copy()
+     }
  }
 +
 +/// Rune: a marked text's clauses, byte ranges with whether each is the one being converted: one

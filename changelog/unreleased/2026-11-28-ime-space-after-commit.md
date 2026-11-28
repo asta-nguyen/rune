@@ -1,0 +1,1 @@
+- macOS input methods: the Space that ends a Telex word reaches the app after the commit, so a Vietnamese word is followed by one space, not two presses of Space (the vendored winit swallowed the key an input method committed on, unless the commit already ended in whitespace). An app that added the space itself after `Ime::Commit` should stop.
