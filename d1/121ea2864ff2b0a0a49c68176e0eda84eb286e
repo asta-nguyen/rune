@@ -1,0 +1,23 @@
+changelog/unreleased/2026-11-28-ime-space-after-commit.md
+  s_3b25d65b2d9a3f::t_d4d011759b3c69 1
+vendor/winit.patch
+  s_3b25d65b2d9a3f::t_e05daf09105a67 134-144,161,191,226-263
+vendor/winit/src/platform_impl/macos/view.rs
+  s_3b25d65b2d9a3f::t_370eefc2ced22b 134-136,449,517-522,534,850
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d1121ea2864ff2b0a0a49c68176e0eda84eb286e",
+  "prompts": {},
+  "sessions": {
+    "s_3b25d65b2d9a3f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9e38cde1-ae3e-4629-a607-f21e98991fce",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "asta-nguyen <asta.dev.520@gmail.com>"
+    }
+  }
+}
